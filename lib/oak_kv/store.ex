@@ -33,25 +33,25 @@ defmodule OakKv.Store do
     {:reply, reply, new_state}
   end
 
-  defp apply_command(state, {:put, key, value}) do
+  def apply_command(state, {:put, key, value}) do
     new_state = Map.put(state, key, value)
 
     {new_state, :ok}
   end
 
-  defp apply_command(state, {:get, key}) do
+  def apply_command(state, {:get, key}) do
     value = Map.fetch(state, key)
 
     {state, value}
   end
 
-  defp apply_command(state, {:delete, key}) do
+  def apply_command(state, {:delete, key}) do
     new_state = Map.delete(state, key)
 
     {new_state, :ok}
   end
 
-  defp apply_command(state, {:keys}) do
+  def apply_command(state, {:keys}) do
     keys = Map.keys(state)
 
     {state, keys}

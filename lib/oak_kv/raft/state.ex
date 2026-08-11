@@ -8,19 +8,13 @@ defmodule OakKv.Raft.State do
 
   # Persistent: must survive a crash. Phase 6 writes these to disk.
   # Volatile: rebuilt from scratch on boot.
+  @type t :: %__MODULE__{}
   defstruct current_term: 0,
             voted_for: nil,
             log: [],
             peers: [],
-            leader_id: [],
+            leader_id: nil,
             votes: MapSet.new(),
             commit_index: 0,
             last_applied: 0
-
-  @election_timeout_min 150
-  @election_timeout_max 300
-
-  defp election_timeout do
-    Enum.random(@election_timeout_min..@election_timeout_max)
-  end
 end

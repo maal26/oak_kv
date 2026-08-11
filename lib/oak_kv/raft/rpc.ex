@@ -18,4 +18,19 @@ defmodule OakKv.Raft.RPC do
 
     defstruct [:term, :vote_granted]
   end
+
+  defmodule AppendEntries do
+    @moduledoc """
+    Sent by the leader to replicate entries, and with an empty `entries` list as
+    a heartbeat. Same message either way: one code path, not two.
+    """
+
+    defstruct [:term, :leader_id, :prev_log_index, :prev_log_term, :leader_commit, entries: []]
+  end
+
+  defmodule AppendEntriesResult do
+    @moduledoc "The answer to an `AppendEntries`."
+
+    defstruct [:term, :success]
+  end
 end

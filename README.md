@@ -44,3 +44,46 @@ else).
 Only time promotes a node — timeout or vote count, transitions 1, 2 and 3.
 Only somebody else's term demotes it — transitions 4 and 5.
 
+## The three rules
+
+Every incoming message goes through a term gate before any message-specific
+logic runs:
+
+```
+their term > mine   -> catch up, become a follower, clear voted_for, keep going
+their term < mine   -> answer "no" carrying my own term, and stop there
+their term == mine  -> handle it with the rule for that message
+```
+
+**Rule 1 — a greater term means I am out of date.** Adopt their term, step down
+to follower even while believing myself to be the leader, and reset `voted_for`
+to `nil`. That reset is the step everybody forgets, and skipping it is fatal: a
+new term is a new election, so the vote for it has not been cast yet. Carrying
+`voted_for` across terms leaves the node unable to ever vote again, and no
+future election reaches a majority. `voted_for` is per term, not for life. The
+message is still processed afterwards — rule 1 catches the node up, it does not
+discard anything.
+
+**Rule 2 — a smaller term means the sender is in the past.** Reject it, but
+answer with my own term rather than staying silent. The sender then applies its
+own rule 1, discovers it is behind and catches up. A "no" in Raft usually
+carries the reason why, and that is what lets a node returning from a crash
+rejoin within a single round of messages.
+
+**Rule 3 — at most one vote per term.** On a `RequestVote` in the current term,
+grant the vote when `voted_for` is either `nil` or already that same candidate.
+The second half is deliberate idempotence: messages get duplicated and Raft
+resends on its own, so a repeated `RequestVote` must not flip a vote already
+granted into a refusal and cost the candidate the election. This rule is what
+makes "at most one leader per term" hold — two majorities out of three nodes
+must share a node, and that node would have had to vote twice.
+
+Idempotence on the voter's side is why the candidate counts votes in a
+`MapSet`: granting the same vote twice produces two positive answers from one
+peer, and a list would count both and elect a leader on a single real vote.
+
+Order matters, and the rules are not interchangeable. Rule 1 runs before rule
+3: a `RequestVote` carrying a greater term first clears `voted_for`, and only
+then is the vote decided — which grants it. Evaluating in the opposite order
+refuses a vote based on an election that already ended.
+

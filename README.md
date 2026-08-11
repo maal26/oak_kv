@@ -1,23 +1,26 @@
 # OakKv
 
-**TODO: Add description**
+A distributed key value store written in Elixir, with the Raft consensus
+algorithm built from scratch.
 
-## Installation
+This is a learning project. It is not a library, it will never be published as
+a package, and there is nothing here to install. The whole point is to
+understand every piece by writing it by hand.
 
-If [available in Hex](https://hex.pm/docs/publish), the package can be installed
-by adding `oak_kv` to your list of dependencies in `mix.exs`:
+## The idea
 
-```elixir
-def deps do
-  [
-    {:oak_kv, "~> 0.1.0"}
-  ]
-end
-```
+A key value store is easy while one machine holds the map. It gets hard when
+three machines hold three copies of it and all of them have to agree on what
+the map says, even while one of them is crashing and the network is dropping
+messages. Raft is the algorithm that makes those three machines agree, and this
+repo is an attempt to build that agreement instead of adding a dependency that
+already solved it.
 
-Documentation can be generated with [ExDoc](https://github.com/elixir-lang/ex_doc)
-and published on [HexDocs](https://hexdocs.pm). Once published, the docs can
-be found at <https://hexdocs.pm/oak_kv>.
+Three nodes talk over Erlang distribution, so there is no network code in here
+at all. One of them is elected leader. Writes go to the leader, which copies
+them to the other two, and a write only counts once a majority of the nodes has
+it. When the leader dies, the survivors notice the silence and elect a new one
+in under a second.
 
 ## Raft role transitions
 
@@ -86,4 +89,3 @@ Order matters, and the rules are not interchangeable. Rule 1 runs before rule
 3: a `RequestVote` carrying a greater term first clears `voted_for`, and only
 then is the vote decided — which grants it. Evaluating in the opposite order
 refuses a vote based on an election that already ended.
-

@@ -8,8 +8,7 @@ defmodule OakKv.Application do
   @impl true
   def start(_type, _args) do
     children = [
-      # Starts a worker by calling: OakKv.Worker.start_link(arg)
-      # {OakKv.Worker, arg}
+      OakKv.Store
     ]
 
     # See https://hexdocs.pm/elixir/Supervisor.html

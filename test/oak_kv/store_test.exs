@@ -11,6 +11,14 @@ defmodule OakKv.StoreTest do
       assert reply == :ok
     end
 
+    test "put overwrites an existing key" do
+      state = %{"a" => 1}
+      {new_state, reply} = Store.apply_command(state, {:put, "a", 2})
+
+      assert new_state == %{"a" => 2}
+      assert reply == :ok
+    end
+
     test "get returns the value when the key exists" do
       {state, _} = Store.apply_command(%{}, {:put, "a", 1})
       {state, value} = Store.apply_command(state, {:get, "a"})
@@ -32,6 +40,14 @@ defmodule OakKv.StoreTest do
 
       assert new_state == %{"a" => 1, "c" => 3}
       assert value == :ok
+    end
+
+    test "delete is a no-op when the key is missing" do
+      state = %{"a" => 1}
+      {new_state, reply} = Store.apply_command(state, {:delete, "zzz"})
+
+      assert new_state == state
+      assert reply == :ok
     end
 
     test "keys returns every key" do

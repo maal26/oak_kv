@@ -9,13 +9,13 @@ defmodule OakKv.Raft.RPC do
 
   defmodule RequestVote do
     @moduledoc "Sent by a candidate asking a peer for its vote."
-
+    @type t :: %__MODULE__{}
     defstruct [:term, :candidate_id, :last_log_index, :last_log_term]
   end
 
   defmodule RequestVoteResult do
     @moduledoc "The answer to a `RequestVote`."
-
+    @type t :: %__MODULE__{}
     defstruct [:term, :vote_granted]
   end
 

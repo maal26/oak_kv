@@ -30,7 +30,7 @@ defmodule OakKv.Raft.Server do
   ## gen_statem callbacks
 
   @impl true
-  def callback_mode() do
+  def callback_mode do
     :state_functions
   end
 
@@ -60,16 +60,14 @@ defmodule OakKv.Raft.Server do
 
   def leader(:info, {:rpc, from, message}, data), do: handle_rpc(from, message, data)
 
-  ## Internals
+  ## Running for leader
 
   defp campaign(data) do
     {data, request} = Rules.start_election(data, Node.self())
 
     Logger.info("starting election on term #{data.current_term}")
 
-    Enum.each(data.peers, fn peer ->
-      transport().send_rpc(Node.self(), peer, request)
-    end)
+    broadcast(data, request)
 
     {:next_state, :candidate, data, [election_timeout_action()]}
   end
@@ -112,18 +110,18 @@ defmodule OakKv.Raft.Server do
       entries: []
     }
 
-    Enum.each(data.peers, fn peer ->
-      transport().send_rpc(Node.self(), peer, heartbeat)
-    end)
+    broadcast(data, heartbeat)
 
     {:keep_state_and_data, [heartbeat_action()]}
   end
+
+  ## Answering a peer
 
   defp handle_rpc(from, %RequestVote{} = request, data) do
     {data, outcome} = Rules.maybe_update_term(data, request.term)
     {data, result} = Rules.handle_request_vote(data, request)
 
-    transport().send_rpc(Node.self(), from, result)
+    reply(from, result)
 
     cond do
       outcome == :stepped_down ->
@@ -145,7 +143,7 @@ defmodule OakKv.Raft.Server do
     {data, _outcome} = Rules.maybe_update_term(data, request.term)
     {data, result} = Rules.handle_append_entries(data, request)
 
-    transport().send_rpc(Node.self(), from, result)
+    reply(from, result)
 
     if result.success do
       {:next_state, :follower, data, [election_timeout_action()]}
@@ -156,25 +154,44 @@ defmodule OakKv.Raft.Server do
     end
   end
 
+  # Only a candidate counts votes, because follower -> leader is not a
+  # transition. Everybody else still obeys the term gate, since a reply can
+  # carry news of a newer term.
+  defp handle_rpc(_from, %RequestVoteResult{} = result, data), do: obey_term_gate(result, data)
+
   # Phase 4 uses this to move next_index and match_index. Only the term gate
   # matters for now, but the clause has to exist or the leader crashes on the
   # first answer it gets.
-  defp handle_rpc(_from, %AppendEntriesResult{} = result, data) do
+  defp handle_rpc(_from, %AppendEntriesResult{} = result, data), do: obey_term_gate(result, data)
+
+  defp obey_term_gate(result, data) do
     case Rules.maybe_update_term(data, result.term) do
       {data, :stepped_down} -> {:next_state, :follower, data, [election_timeout_action()]}
       {data, :unchanged} -> {:keep_state, data}
     end
   end
 
+  ## Helpers
+
+  defp broadcast(data, message) do
+    Enum.each(data.peers, fn peer ->
+      transport().send_rpc(Node.self(), peer, message)
+    end)
+  end
+
+  defp reply(to, message) do
+    transport().send_rpc(Node.self(), to, message)
+  end
+
   defp election_timeout_action do
     {:state_timeout, Enum.random(@election_timeout_min..@election_timeout_max), :election}
   end
 
-  defp heartbeat_action() do
+  defp heartbeat_action do
     {:state_timeout, @heartbeat_interval, :heartbeat}
   end
 
-  defp transport() do
+  defp transport do
     Application.get_env(:oak_kv, :transport, OakKv.Transport.Beam)
   end
 end

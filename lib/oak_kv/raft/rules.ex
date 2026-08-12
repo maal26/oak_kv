@@ -7,6 +7,8 @@ defmodule OakKv.Raft.Rules do
   alias OakKv.Raft.State
   alias OakKv.Raft.RPC.{AppendEntries, AppendEntriesResult, RequestVote, RequestVoteResult}
 
+  ## The term gate, applied to every message
+
   @doc """
   Rule 1: a term greater than ours means we are out of date.
 
@@ -21,32 +23,7 @@ defmodule OakKv.Raft.Rules do
 
   def maybe_update_term(%State{} = state, _term), do: {state, :unchanged}
 
-  @doc """
-  Rule 3: grant the vote at most once per term.
-
-  Assumes `maybe_update_term/2` has already run, so `current_term` is up to
-  date. Always answers, and the answer always carries our own term: a refusal
-  is how a stale sender finds out it is behind.
-  """
-  @spec handle_request_vote(State.t(), RequestVote.t()) :: {State.t(), RequestVoteResult.t()}
-  def handle_request_vote(%State{} = state, %RequestVote{term: term})
-      when term < state.current_term do
-    request_vote_result = %RequestVoteResult{term: state.current_term, vote_granted: false}
-    {state, request_vote_result}
-  end
-
-  def handle_request_vote(%State{voted_for: voted_for} = state, %RequestVote{
-        candidate_id: candidate_id
-      })
-      when voted_for in [nil, candidate_id] do
-    new_state = %State{state | voted_for: candidate_id}
-    request_vote_result = %RequestVoteResult{term: state.current_term, vote_granted: true}
-    {new_state, request_vote_result}
-  end
-
-  def handle_request_vote(%State{} = state, %RequestVote{}) do
-    {state, %RequestVoteResult{term: state.current_term, vote_granted: false}}
-  end
+  ## Running for leader
 
   @doc """
   Becomes a candidate for the next term.
@@ -98,11 +75,40 @@ defmodule OakKv.Raft.Rules do
     votes = MapSet.put(state.votes, from)
     new_state = %State{state | votes: votes}
 
-    if MapSet.size(votes) >= majority?(state) do
+    if MapSet.size(votes) >= majority(state) do
       {new_state, :elected}
     else
       {new_state, :waiting}
     end
+  end
+
+  ## Answering a peer
+
+  @doc """
+  Rule 3: grant the vote at most once per term.
+
+  Assumes `maybe_update_term/2` has already run, so `current_term` is up to
+  date. Always answers, and the answer always carries our own term: a refusal
+  is how a stale sender finds out it is behind.
+  """
+  @spec handle_request_vote(State.t(), RequestVote.t()) :: {State.t(), RequestVoteResult.t()}
+  def handle_request_vote(%State{} = state, %RequestVote{term: term})
+      when term < state.current_term do
+    request_vote_result = %RequestVoteResult{term: state.current_term, vote_granted: false}
+    {state, request_vote_result}
+  end
+
+  def handle_request_vote(%State{voted_for: voted_for} = state, %RequestVote{
+        candidate_id: candidate_id
+      })
+      when voted_for in [nil, candidate_id] do
+    new_state = %State{state | voted_for: candidate_id}
+    request_vote_result = %RequestVoteResult{term: state.current_term, vote_granted: true}
+    {new_state, request_vote_result}
+  end
+
+  def handle_request_vote(%State{} = state, %RequestVote{}) do
+    {state, %RequestVoteResult{term: state.current_term, vote_granted: false}}
   end
 
   @doc """
@@ -124,5 +130,9 @@ defmodule OakKv.Raft.Rules do
     {new_state, %AppendEntriesResult{term: state.current_term, success: true}}
   end
 
-  defp majority?(%State{peers: peers}), do: div(length(peers) + 1, 2) + 1
+  ## Helpers
+
+  # How many votes win an election. The node counts itself, so two peers mean a
+  # cluster of three and a majority of two.
+  defp majority(%State{peers: peers}), do: div(length(peers) + 1, 2) + 1
 end

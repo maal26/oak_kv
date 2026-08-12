@@ -11,16 +11,20 @@ defmodule OakKv.Raft.Server do
 
   require Logger
 
-  alias OakKv.Raft.State
+  alias OakKv.Raft.{Rules, State}
 
   @election_timeout_min 150
   @election_timeout_max 300
+
+  ## Starting a node
 
   def start_link(opts) do
     peers = Keyword.get(opts, :peers, [])
 
     :gen_statem.start_link({:local, __MODULE__}, __MODULE__, peers, [])
   end
+
+  ## gen_statem callbacks
 
   @impl true
   def callback_mode() do
@@ -34,13 +38,31 @@ defmodule OakKv.Raft.Server do
     {:ok, :follower, data, [election_timeout_action()]}
   end
 
-  def follower(:state_timeout, :election, data) do
-    Logger.info("election timeout fired on term #{data.current_term}")
+  ## One function per role
 
-    {:keep_state_and_data, [election_timeout_action()]}
+  def follower(:state_timeout, :election, data), do: campaign(data)
+
+  def candidate(:state_timeout, :election, data), do: campaign(data)
+
+  ## Internals
+
+  defp campaign(data) do
+    {data, request} = Rules.start_election(data, Node.self())
+
+    Logger.info("starting election on term #{data.current_term}")
+
+    Enum.each(data.peers, fn peer ->
+      transport().send_rpc(Node.self(), peer, request)
+    end)
+
+    {:next_state, :candidate, data, [election_timeout_action()]}
   end
 
   defp election_timeout_action do
     {:state_timeout, Enum.random(@election_timeout_min..@election_timeout_max), :election}
+  end
+
+  defp transport() do
+    Application.get_env(:oak_kv, :transport, OakKv.Transport.Beam)
   end
 end

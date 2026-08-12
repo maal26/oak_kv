@@ -47,4 +47,31 @@ defmodule OakKv.Raft.Rules do
   def handle_request_vote(%State{} = state, %RequestVote{}) do
     {state, %RequestVoteResult{term: state.current_term, vote_granted: false}}
   end
+
+  @doc """
+  Becomes a candidate for the next term.
+
+  Bumps the term, votes for itself (which is what makes `votes` start with one
+  member) and forgets the old leader. Returns the `RequestVote` to broadcast.
+  """
+  @spec start_election(State.t(), node()) :: {State.t(), RequestVote.t()}
+  def start_election(%State{} = state, candidate_id) do
+    new_state = %State{
+      state
+      | current_term: state.current_term + 1,
+        voted_for: candidate_id,
+        votes: MapSet.new([candidate_id]),
+        leader_id: nil
+    }
+
+    # Phase 4 reads these from the log. Every log is empty for now.
+    request = %RequestVote{
+      term: new_state.current_term,
+      candidate_id: candidate_id,
+      last_log_index: 0,
+      last_log_term: 0
+    }
+
+    {new_state, request}
+  end
 end

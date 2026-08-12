@@ -74,4 +74,36 @@ defmodule OakKv.Raft.Rules do
 
     {new_state, request}
   end
+
+  @doc """
+  Counts an incoming vote and reports whether the election was won.
+
+  Replies from another term are dropped: an answer to an election we already
+  left must not count in the one we are running now.
+  """
+  @spec handle_request_vote_result(State.t(), node(), RequestVoteResult.t()) ::
+          {State.t(), :elected | :waiting | :ignored}
+  def handle_request_vote_result(%State{} = state, _from, %RequestVoteResult{term: term})
+      when term != state.current_term do
+    {state, :ignored}
+  end
+
+  def handle_request_vote_result(%State{} = state, _from, %RequestVoteResult{
+        vote_granted: false
+      }) do
+    {state, :waiting}
+  end
+
+  def handle_request_vote_result(%State{} = state, from, %RequestVoteResult{}) do
+    votes = MapSet.put(state.votes, from)
+    new_state = %State{state | votes: votes}
+
+    if MapSet.size(votes) >= majority?(state) do
+      {new_state, :elected}
+    else
+      {new_state, :waiting}
+    end
+  end
+
+  defp majority?(%State{peers: peers}), do: div(length(peers) + 1, 2) + 1
 end

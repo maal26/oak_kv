@@ -12,20 +12,12 @@ defmodule OakKv.Raft.Server do
   require Logger
 
   alias OakKv.Raft.{Rules, State}
-  alias OakKv.Raft.RPC.{AppendEntries, RequestVote, RequestVoteResult}
+  alias OakKv.Raft.RPC.{AppendEntries, AppendEntriesResult, RequestVote, RequestVoteResult}
 
-  # Slowed down on purpose so an election can be read by hand in the shell.
-  # Raft wants 150..300, and these go back before the three nodes run for real.
-  @election_timeout_min 3000
-  @election_timeout_max 5000
+  @election_timeout_min 150
+  @election_timeout_max 300
 
-  # @election_timeout_min 150
-  # @election_timeout_max 300
-
-  # Slowed down along with the election timeout above. Raft wants ~50.
-  @heartbeat_interval 1000
-
-  # @heartbeat_interval 50
+  @heartbeat_interval 50
 
   ## Starting a node
 
@@ -120,8 +112,6 @@ defmodule OakKv.Raft.Server do
       entries: []
     }
 
-    Logger.info("heartbeat on term #{data.current_term} to #{inspect(data.peers)}")
-
     Enum.each(data.peers, fn peer ->
       transport().send_rpc(Node.self(), peer, heartbeat)
     end)
@@ -129,33 +119,50 @@ defmodule OakKv.Raft.Server do
     {:keep_state_and_data, [heartbeat_action()]}
   end
 
-  # The Logger calls in here are scaffolding for watching an election by hand.
-  # Drop them once the three nodes elect a leader on their own.
   defp handle_rpc(from, %RequestVote{} = request, data) do
-    Logger.info("RequestVote from #{from} on term #{request.term}, mine is #{data.current_term}")
-
     {data, outcome} = Rules.maybe_update_term(data, request.term)
     {data, result} = Rules.handle_request_vote(data, request)
-
-    Logger.info(
-      "term gate says #{outcome}, answering vote_granted=#{result.vote_granted} on term " <>
-        "#{result.term}, voted_for is now #{inspect(data.voted_for)}"
-    )
 
     transport().send_rpc(Node.self(), from, result)
 
     cond do
       outcome == :stepped_down ->
-        Logger.info("stepping down to follower and arming a fresh clock")
+        Logger.info("deposed by #{from} on term #{request.term}, stepping down")
+
         {:next_state, :follower, data, [election_timeout_action()]}
 
       result.vote_granted ->
-        Logger.info("granted the vote, resetting my election clock")
+        Logger.info("voted for #{from} on term #{data.current_term}")
+
         {:keep_state, data, [election_timeout_action()]}
 
       true ->
-        Logger.info("refused the vote, my clock keeps running")
         {:keep_state, data}
+    end
+  end
+
+  defp handle_rpc(from, %AppendEntries{} = request, data) do
+    {data, _outcome} = Rules.maybe_update_term(data, request.term)
+    {data, result} = Rules.handle_append_entries(data, request)
+
+    transport().send_rpc(Node.self(), from, result)
+
+    if result.success do
+      {:next_state, :follower, data, [election_timeout_action()]}
+    else
+      Logger.info("stale AppendEntries from #{from} on term #{request.term}, refused")
+
+      {:keep_state, data}
+    end
+  end
+
+  # Phase 4 uses this to move next_index and match_index. Only the term gate
+  # matters for now, but the clause has to exist or the leader crashes on the
+  # first answer it gets.
+  defp handle_rpc(_from, %AppendEntriesResult{} = result, data) do
+    case Rules.maybe_update_term(data, result.term) do
+      {data, :stepped_down} -> {:next_state, :follower, data, [election_timeout_action()]}
+      {data, :unchanged} -> {:keep_state, data}
     end
   end
 

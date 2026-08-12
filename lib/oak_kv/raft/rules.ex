@@ -5,7 +5,7 @@ defmodule OakKv.Raft.Rules do
   """
 
   alias OakKv.Raft.State
-  alias OakKv.Raft.RPC.{RequestVote, RequestVoteResult}
+  alias OakKv.Raft.RPC.{AppendEntries, AppendEntriesResult, RequestVote, RequestVoteResult}
 
   @doc """
   Rule 1: a term greater than ours means we are out of date.
@@ -103,6 +103,25 @@ defmodule OakKv.Raft.Rules do
     else
       {new_state, :waiting}
     end
+  end
+
+  @doc """
+  Answers an `AppendEntries`, which doubles as the leader's heartbeat.
+
+  Phase 4 adds the log consistency check here. For now a term that is not stale
+  is enough, and the only lasting effect is recording who the leader is.
+  """
+  @spec handle_append_entries(State.t(), AppendEntries.t()) ::
+          {State.t(), AppendEntriesResult.t()}
+  def handle_append_entries(%State{} = state, %AppendEntries{term: term})
+      when term < state.current_term do
+    {state, %AppendEntriesResult{term: state.current_term, success: false}}
+  end
+
+  def handle_append_entries(%State{} = state, %AppendEntries{leader_id: leader_id}) do
+    new_state = %State{state | leader_id: leader_id}
+
+    {new_state, %AppendEntriesResult{term: state.current_term, success: true}}
   end
 
   defp majority?(%State{peers: peers}), do: div(length(peers) + 1, 2) + 1

@@ -92,4 +92,27 @@ defmodule OakKv.Raft.RulesTest do
       assert new_state == state
     end
   end
+
+  describe "start_election/2" do
+    test "bumps the term and votes for itself" do
+      candidate = :a@node_name
+      state = %State{}
+
+      {new_state, _} = Rules.start_election(state, candidate)
+
+      assert new_state.current_term == state.current_term + 1
+      assert new_state.voted_for == candidate
+      assert MapSet.member?(new_state.votes, candidate)
+    end
+
+    test "asks for votes on the new term" do
+      candidate = :a@node_name
+      state = %State{current_term: 1}
+
+      {_, request_vote} = Rules.start_election(state, candidate)
+
+      assert request_vote.term == state.current_term + 1
+      assert request_vote.candidate_id == candidate
+    end
+  end
 end
